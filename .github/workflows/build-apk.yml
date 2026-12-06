@@ -2,7 +2,12 @@
 # Start page is index.html.
 name: Build Android APK
 
-on: workflow_dispatch
+# Runs when you bump version.json on main, or by hand from the Actions tab.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [version.json]
 
 jobs:
   build:
@@ -160,4 +165,65 @@ jobs:
         with:
           name: djhorn-v${{ env.VERSION }}-android
           path: out/
-          
+
+
+  # Website files inside a horn/ folder, so on the server:
+  #   cd /var/www/html && sudo unzip -o djhorn-vX.Y.Z-web.zip
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        run: echo "VERSION=$(jq -r .versionName version.json)" >> "$GITHUB_ENV"
+
+      - name: Make web zip
+        run: |
+          # Stage outside the checkout so the copy can't include itself
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE/horn" out
+          rsync -a --exclude '.*' --exclude 'version.json' --exclude 'out' \
+            --exclude 'README.md' --exclude 'LICENSE' \
+            ./ "$STAGE/horn/"
+          (cd "$STAGE" && zip -r -X "$GITHUB_WORKSPACE/out/djhorn-v$VERSION-web.zip" horn)
+          unzip -l "out/djhorn-v$VERSION-web.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: djhorn-v${{ env.VERSION }}-web
+          path: out/
+
+  # After everything builds, publish a GitHub Release for this version with
+  # the APK and the web zip attached. (The -android zip on the Actions run
+  # page still has the APK + AAB.)
+  release:
+    needs: [build, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        run: echo "VERSION=$(jq -r .versionName version.json)" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          TAG="v$VERSION"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # Re-run of the same version: replace the files on the existing release
+            gh release upload "$TAG" dist/*.apk dist/*-web.zip --clobber
+          else
+            gh release create "$TAG" dist/*.apk dist/*-web.zip \
+              --title "DJ Horn $TAG" \
+              --target "$GITHUB_SHA" \
+              --generate-notes
+          fi
