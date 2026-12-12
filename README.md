@@ -1,4 +1,9 @@
-# djhorn
+<p align="center">
+  <img src="icons/icon-512.png" width="128" height="128" alt="DJ Horn App Icon">
+</p>
+
+<h1 align="center">DJ Horn</h1>
+
 Your phone is an airhorn
 
 Try it out at https://dannyhand.us/horn/
